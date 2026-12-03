@@ -144,7 +144,11 @@ class HiMediaSource(MediaSource):
                     media_content_type=MediaType.VIDEO,
                     title=title,
                     can_play=True,
-                    can_expand=False,
+                    # 设 can_expand=True 让 HA 2026.11+ 的 media_player
+                    # 代理层 content_filter 保留此条目（代理层只保留
+                    # can_expand=True 的目录节点；虽然海报是叶子节点，
+                    # 但额外的 can_expand=True 不会影响功能）
+                    can_expand=True,
                     thumbnail=thumbnail,
                 )
             )

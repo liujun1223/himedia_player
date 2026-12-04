@@ -1,0 +1,19 @@
+get_queue:
+  target:
+    entity:
+      integration: himedia_player
+      domain: media_player
+
+play_queue:
+  target:
+    entity:
+      integration: himedia_player
+      domain: media_player
+  fields:
+    queue_position:
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 10000
+          mode: box

@@ -9,7 +9,6 @@ import voluptuous as vol
 from homeassistant.components.media_player import (
     ATTR_MEDIA_CONTENT_ID,
     ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_IMAGE_URL,
     ATTR_MEDIA_TITLE,
     BrowseMedia,
     MediaClass,
@@ -478,7 +477,7 @@ class HiMediaMediaPlayer(MediaPlayerEntity):
             ATTR_MEDIA_CONTENT_ID: media_id,
             ATTR_MEDIA_CONTENT_TYPE: str(media_type),
             ATTR_MEDIA_TITLE: None,
-            ATTR_MEDIA_IMAGE_URL: None,
+            "media_image_url": None,
             ATTR_QUEUE_POSITION: 0,  # Hass App 期望的 1-based 位置，后面填
         }
         if media_id.startswith(POSTER_PREFIX):
@@ -487,7 +486,7 @@ class HiMediaMediaPlayer(MediaPlayerEntity):
                 item[ATTR_MEDIA_TITLE] = str(
                     poster.get("title") or poster.get("name") or ""
                 ).strip()
-                item[ATTR_MEDIA_IMAGE_URL] = poster.get("extra1") or poster.get("extra2") or None
+                item["media_image_url"] = poster.get("extra1") or poster.get("extra2") or None
         if not item[ATTR_MEDIA_TITLE]:
             item[ATTR_MEDIA_TITLE] = media_id.rsplit("/", 1)[-1] if "/" in media_id else media_id
         return item

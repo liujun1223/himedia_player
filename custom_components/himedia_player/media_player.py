@@ -151,7 +151,7 @@ class HiMediaMediaPlayer(MediaPlayerEntity):
             self._attr_media_title = None
             self._attr_media_content_id = None
             self._attr_media_content_type = None
-            self._attr_media_thumbnail = None
+            self._attr_media_image_url = None
             self._attr_media_duration = None
             self._attr_media_position = None
             return
@@ -178,13 +178,13 @@ class HiMediaMediaPlayer(MediaPlayerEntity):
             self._attr_media_title = str(
                 active_poster.get("title") or active_poster.get("name") or filename
             ).strip()
-            self._attr_media_thumbnail = (
+            self._attr_media_image_url = (
                 active_poster.get("extra1") or active_poster.get("extra2") or None
             )
         else:
             self._attr_media_title = filename
             # 非海报墙路径播放的没有封面信息，清空 thumbnail 让卡片不显示旧图
-            self._attr_media_thumbnail = None
+            self._attr_media_image_url = None
 
     async def _send(self, name: str) -> bool:
         """下发命令，失败时抛出可读错误."""
@@ -345,7 +345,7 @@ class HiMediaMediaPlayer(MediaPlayerEntity):
         self._attr_media_title = str(poster.get("title") or "")
         self._attr_media_content_id = media_id
         self._attr_media_content_type = MediaType.VIDEO
-        self._attr_media_thumbnail = poster.get("extra1") or poster.get("extra2") or None
+        self._attr_media_image_url = poster.get("extra1") or poster.get("extra2") or None
         self.async_write_ha_state()
 
     async def async_play_media(

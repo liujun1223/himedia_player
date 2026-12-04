@@ -293,18 +293,24 @@ class HiMediaMediaPlayer(MediaPlayerEntity):
 
     async def async_media_previous_track(self) -> None:
         """上一条：队列里优先回退，否则发盒子按键."""
+        _LOGGER.info("previous_track called: queue_index=%d, queue_len=%d", self._queue_index, len(self._queue))
         if len(self._queue) > 1 and self._queue_index > 0:
             self._queue_index -= 1
+            _LOGGER.info("previous_track → queue_index=%d, playing: %s", self._queue_index, self._queue[self._queue_index].get("media_title"))
             await self._async_play_poster(self._queue[self._queue_index][ATTR_MEDIA_CONTENT_ID])
         else:
+            _LOGGER.info("previous_track → queue 条件不满足，发盒子按键")
             await self._send("previous_video")
 
     async def async_media_next_track(self) -> None:
         """下一条：队列里优先前进，否则发盒子按键."""
+        _LOGGER.info("next_track called: queue_index=%d, queue_len=%d", self._queue_index, len(self._queue))
         if len(self._queue) > 1 and self._queue_index < len(self._queue) - 1:
             self._queue_index += 1
+            _LOGGER.info("next_track → queue_index=%d, playing: %s", self._queue_index, self._queue[self._queue_index].get("media_title"))
             await self._async_play_poster(self._queue[self._queue_index][ATTR_MEDIA_CONTENT_ID])
         else:
+            _LOGGER.info("next_track → queue 条件不满足，发盒子按键")
             await self._send("next_video")
 
     async def async_volume_up(self) -> None:

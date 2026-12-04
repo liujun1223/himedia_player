@@ -220,12 +220,26 @@ class HiMediaMediaPlayer(MediaPlayerEntity):
         )
         self._was_playing = True
 
-        # 如果上一次是从海报墙播入的，且对应的海报数据还在缓存里，
-        # 继续用海报里的中文片名和封面，别让 getPlayerInfo 的原始文件名覆盖
+        # 根据设备返回的 filename 反查海报缓存。
+        # 遥控器切片时盒子自己换片，Hass 只轮询看到新 filename，
+        # 但 _attr_media_content_id 还是上一次 Hass 设置的，
+        # 所以必须用 filename 做反向匹配才能找到对应的中文片名和封面。
         active_poster = None
+
+        # 优先：如果 Hass 这边 content_id 还没过期，直接查
         cid = self._attr_media_content_id
         if isinstance(cid, str) and cid.startswith(POSTER_PREFIX):
             active_poster = self._posters.get(cid)
+
+        # 兜底：content_id 不匹配或遥控器切片后 content_id 没更新，
+        # 用 filename 反查所有海报
+        if active_poster is None and filename:
+            for p_cid, poster in self._posters.items():
+                if p_cid.endswith(filename):
+                    active_poster = poster
+                    # 同步更新 Hass content_id，让下次优先查能命中
+                    self._attr_media_content_id = p_cid
+                    break
 
         if active_poster is not None:
             self._attr_media_title = str(
@@ -234,6 +248,7 @@ class HiMediaMediaPlayer(MediaPlayerEntity):
             self._attr_media_image_url = (
                 active_poster.get("extra1") or active_poster.get("extra2") or None
             )
+            self._attr_media_content_type = MediaType.VIDEO
         else:
             self._attr_media_title = filename
             # 非海报墙路径播放的没有封面信息，清空 thumbnail 让卡片不显示旧图

@@ -105,6 +105,9 @@ class HiMediaMediaPlayer(MediaPlayerEntity):
                 | MediaPlayerEntityFeature.BROWSE_MEDIA
             )
         self._attr_supported_features = features
+        # 海报 URL 是公网 OSS 地址（https://hmd-poster.oss-cn-hangzhou.aliyuncs.com/...），
+        # Hass 应直接返回公网 URL 而不是走 media_player_proxy 本地代理
+        self._attr_media_image_remotely_accessible = True
 
         # 海报墙缓存：media_content_id -> getPosterList 返回的原始海报数据
         self._posters: dict[str, dict[str, Any]] = {}

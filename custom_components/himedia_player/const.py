@@ -116,6 +116,13 @@ NAMED_COMMANDS: dict[str, tuple[str | None, str | None]] = {
     "hold_stop": ("#1036#", "/send?longup=21&t=22"),
 }
 
+# ---------------------------------------------------------------------------
+# Hass 自定义 service（播放队列）
+# ---------------------------------------------------------------------------
+SERVICE_GET_QUEUE = "get_queue"
+SERVICE_PLAY_QUEUE = "play_queue"
+ATTR_QUEUE_POSITION = "queue_position"
+
 # 设备主动上报（仅 RS-232）
 SERIAL_EVENT_STATE: dict[str, str] = {
     "#videoPlay#": "playing",

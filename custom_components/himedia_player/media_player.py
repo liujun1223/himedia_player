@@ -4,20 +4,32 @@ from datetime import timedelta
 import logging
 from typing import Any
 
+import voluptuous as vol
+
 from homeassistant.components.media_player import (
+    ATTR_MEDIA_CONTENT_ID,
+    ATTR_MEDIA_CONTENT_TYPE,
+    ATTR_MEDIA_IMAGE_URL,
+    ATTR_MEDIA_TITLE,
     BrowseMedia,
     MediaClass,
+    MediaPlayerEnqueue,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
     MediaPlayerState,
     MediaType,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceResponse, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.entity_platform import (
+    AddEntitiesCallback,
+    async_get_current_platform,
+)
 from homeassistant.util import dt as dt_util
 
 from . import HiMediaConfigEntry, HiMediaPlayer, build_device_info
+from .const import ATTR_QUEUE_POSITION, SERVICE_GET_QUEUE, SERVICE_PLAY_QUEUE
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -74,6 +86,22 @@ async def async_setup_entry(
     """Set up the HiMedia media player platform."""
     async_add_entities([HiMediaMediaPlayer(entry.entry_id, entry.runtime_data)])
 
+    # 注册播放队列自定义 services（供 Hass App 队列按钮调用）
+    platform = async_get_current_platform()
+    platform.async_register_entity_service(
+        SERVICE_GET_QUEUE,
+        None,
+        "async_get_queue",
+        supports_response=SupportsResponse.ONLY,
+    )
+    platform.async_register_entity_service(
+        SERVICE_PLAY_QUEUE,
+        {
+            vol.Optional(ATTR_QUEUE_POSITION, default=1): cv.positive_int,
+        },
+        "async_play_queue",
+    )
+
 
 class HiMediaMediaPlayer(MediaPlayerEntity):
     """Representation of a HiMedia player."""
@@ -112,6 +140,14 @@ class HiMediaMediaPlayer(MediaPlayerEntity):
         # 海报墙缓存：media_content_id -> getPosterList 返回的原始海报数据
         self._posters: dict[str, dict[str, Any]] = {}
 
+        # Hass 侧播放队列（海美迪设备无原生队列，集成层自行维护）
+        # 每个条目: {"media_content_id": str, "media_title": str, "thumbnail": str}
+        self._queue: list[dict[str, Any]] = []
+        self._queue_index: int = 0
+
+        # 自动续播检测：上一轮是否在播放（用来识别"播放刚结束"状态转换）
+        self._was_playing: bool = False
+
         self._attr_state = MediaPlayerState.IDLE
         self._attr_is_volume_muted = False
         self._attr_media_title = None
@@ -145,7 +181,10 @@ class HiMediaMediaPlayer(MediaPlayerEntity):
             media = data.get("audio") or {}
 
         filename = media.get("filename")
+        prev_was_playing = self._was_playing
+
         if not filename:
+            # 设备报告空 filename → 可能是播放刚结束
             if self._attr_state in (
                 MediaPlayerState.PLAYING,
                 MediaPlayerState.PAUSED,
@@ -157,6 +196,13 @@ class HiMediaMediaPlayer(MediaPlayerEntity):
             self._attr_media_image_url = None
             self._attr_media_duration = None
             self._attr_media_position = None
+            self._was_playing = False
+
+            # 自动续播：上一轮在播放、队列还有下一条 → 调下一条
+            if prev_was_playing and len(self._queue) > 1 and self._queue_index < len(self._queue) - 1:
+                self._queue_index += 1
+                item = self._queue[self._queue_index]
+                await self._async_play_poster(item[ATTR_MEDIA_CONTENT_ID])
             return
 
         duration = media.get("duration") or 0
@@ -169,6 +215,7 @@ class HiMediaMediaPlayer(MediaPlayerEntity):
             if media.get("isPlaying")
             else MediaPlayerState.PAUSED
         )
+        self._was_playing = True
 
         # 如果上一次是从海报墙播入的，且对应的海报数据还在缓存里，
         # 继续用海报里的中文片名和封面，别让 getPlayerInfo 的原始文件名覆盖
@@ -236,13 +283,26 @@ class HiMediaMediaPlayer(MediaPlayerEntity):
         self._attr_state = MediaPlayerState.IDLE
         self.async_write_ha_state()
 
+    async def async_clear_playlist(self) -> None:
+        """清空 Hass 侧播放队列."""
+        self._queue.clear()
+        self._queue_index = 0
+
     async def async_media_previous_track(self) -> None:
-        """Send previous track command."""
-        await self._send("previous_video")
+        """上一条：队列里优先回退，否则发盒子按键."""
+        if len(self._queue) > 1 and self._queue_index > 0:
+            self._queue_index -= 1
+            await self._async_play_poster(self._queue[self._queue_index][ATTR_MEDIA_CONTENT_ID])
+        else:
+            await self._send("previous_video")
 
     async def async_media_next_track(self) -> None:
-        """Send next track command."""
-        await self._send("next_video")
+        """下一条：队列里优先前进，否则发盒子按键."""
+        if len(self._queue) > 1 and self._queue_index < len(self._queue) - 1:
+            self._queue_index += 1
+            await self._async_play_poster(self._queue[self._queue_index][ATTR_MEDIA_CONTENT_ID])
+        else:
+            await self._send("next_video")
 
     async def async_volume_up(self) -> None:
         """Send volume up command."""
@@ -354,10 +414,37 @@ class HiMediaMediaPlayer(MediaPlayerEntity):
     async def async_play_media(
         self, media_type: MediaType | str, media_id: str, **kwargs: object
     ) -> None:
-        """播放 SMB/NFS/HTTP 媒体、本地音乐或海报墙里的影片."""
+        """播放媒体；处理 Hass App 传的 enqueue 参数来维护播放队列."""
         if self._device.host is None:
             raise HomeAssistantError("播放媒体需要配置设备 IP 地址")
 
+        enqueue = kwargs.get("enqueue")
+        item = self._make_queue_item(media_id, media_type)
+
+        if enqueue == MediaPlayerEnqueue.ADD:
+            # 加入队尾，不播放
+            self._queue.append(item)
+            return
+        if enqueue == MediaPlayerEnqueue.NEXT:
+            # 插到当前播放的下一位，不播放
+            self._queue.insert(self._queue_index + 1, item)
+            return
+        if enqueue == MediaPlayerEnqueue.PLAY:
+            # 立即播放，但保留其余队列
+            self._queue.insert(self._queue_index + 1, item)
+            self._queue_index += 1
+            await self._async_play_item(item, media_type)
+            return
+        # enqueue is MediaPlayerEnqueue.REPLACE 或 None：清空队列、播这条
+        self._queue = [item]
+        self._queue_index = 0
+        await self._async_play_item(item, media_type)
+
+    async def _async_play_item(
+        self, item: dict[str, Any], media_type: MediaType | str
+    ) -> None:
+        """根据队列条目实际下发播放."""
+        media_id = item[ATTR_MEDIA_CONTENT_ID]
         if media_id.startswith(POSTER_PREFIX):
             await self._async_play_poster(media_id)
             return
@@ -382,3 +469,52 @@ class HiMediaMediaPlayer(MediaPlayerEntity):
         self._attr_media_content_id = media_id
         self._attr_media_content_type = media_type
         self.async_write_ha_state()
+
+    def _make_queue_item(
+        self, media_id: str, media_type: MediaType | str
+    ) -> dict[str, Any]:
+        """根据 media_id 构造一条队列条目（含 title、封面、content_id）."""
+        item: dict[str, Any] = {
+            ATTR_MEDIA_CONTENT_ID: media_id,
+            ATTR_MEDIA_CONTENT_TYPE: str(media_type),
+            ATTR_MEDIA_TITLE: None,
+            ATTR_MEDIA_IMAGE_URL: None,
+            ATTR_QUEUE_POSITION: 0,  # Hass App 期望的 1-based 位置，后面填
+        }
+        if media_id.startswith(POSTER_PREFIX):
+            poster = self._posters.get(media_id)
+            if poster is not None:
+                item[ATTR_MEDIA_TITLE] = str(
+                    poster.get("title") or poster.get("name") or ""
+                ).strip()
+                item[ATTR_MEDIA_IMAGE_URL] = poster.get("extra1") or poster.get("extra2") or None
+        if not item[ATTR_MEDIA_TITLE]:
+            item[ATTR_MEDIA_TITLE] = media_id.rsplit("/", 1)[-1] if "/" in media_id else media_id
+        return item
+
+    # ------------------------------------------------------------------
+    # 播放队列自定义 service（供 Hass App 播放列表 UI 调用）
+    # ------------------------------------------------------------------
+
+    async def async_get_queue(self) -> ServiceResponse:
+        """返回当前播放队列（带位置编号，1-based）."""
+        result = []
+        for idx, item in enumerate(self._queue):
+            entry = dict(item)
+            entry[ATTR_QUEUE_POSITION] = idx + 1
+            result.append(entry)
+        return {
+            "queue": result,
+            "current_position": self._queue_index + 1 if self._queue else None,
+        }
+
+    async def async_play_queue(self, queue_position: int = 1) -> None:
+        """跳到队列第 N 条（1-based）."""
+        if not self._queue:
+            raise HomeAssistantError("队列为空")
+        idx = queue_position - 1
+        if idx < 0 or idx >= len(self._queue):
+            raise HomeAssistantError(f"队列位置 {queue_position} 超出范围（共 {len(self._queue)} 条）")
+        self._queue_index = idx
+        item = self._queue[idx]
+        await self._async_play_poster(item[ATTR_MEDIA_CONTENT_ID])

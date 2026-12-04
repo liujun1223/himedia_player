@@ -125,11 +125,15 @@ class HiMediaMediaPlayer(MediaPlayerEntity):
             | MediaPlayerEntityFeature.NEXT_TRACK
             | MediaPlayerEntityFeature.VOLUME_STEP
             | MediaPlayerEntityFeature.VOLUME_MUTE
+            | MediaPlayerEntityFeature.SHUFFLE_SET
+            | MediaPlayerEntityFeature.REPEAT_SET
+            | MediaPlayerEntityFeature.CLEAR_PLAYLIST
         )
         if device.host is not None:
             features |= (
                 MediaPlayerEntityFeature.PLAY_MEDIA
                 | MediaPlayerEntityFeature.BROWSE_MEDIA
+                | MediaPlayerEntityFeature.MEDIA_ENQUEUE
             )
         self._attr_supported_features = features
         # 海报 URL 是公网 OSS 地址（https://hmd-poster.oss-cn-hangzhou.aliyuncs.com/...），

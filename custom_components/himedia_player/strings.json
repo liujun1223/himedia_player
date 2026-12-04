@@ -21,5 +21,21 @@
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
     }
+  },
+  "services": {
+    "get_queue": {
+      "name": "获取播放队列",
+      "description": "返回 Hass 侧维护的播放队列（含每条的标题、封面、内容 ID 和当前位置）。"
+    },
+    "play_queue": {
+      "name": "播放队列条目",
+      "description": "跳到队列中指定位置的条目开始播放。",
+      "fields": {
+        "queue_position": {
+          "name": "队列位置",
+          "description": "要跳到播放的队列条目位置（1-based，第一条为 1）。"
+        }
+      }
+    }
   }
 }
